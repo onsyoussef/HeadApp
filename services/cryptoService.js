@@ -43,7 +43,8 @@ function decrypt(payload) {
     decipher.setAuthTag(authTag);
     const decrypted = Buffer.concat([decipher.update(encrypted), decipher.final()]);
     return decrypted.toString('utf8');
-  } catch (_) {
+  } catch (err) {
+    console.warn('[CRYPTO] Échec déchiffrement (vérifier ENCRYPTION_KEY sur Render):', err.message);
     return payload;
   }
 }

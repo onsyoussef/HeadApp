@@ -112,6 +112,7 @@ function registerSocketHandlers(io) {
     }
     socketByUserId.set(id, socket.id);
     userBySocketId.set(socket.id, id);
+    socket.emit('auth:ok', { userId: id });
     console.log(`[SOCKET] auth:bind userId=${id} socketId=${socket.id}`);
 
     for (const [convId, wr] of waitingRooms.entries()) {
@@ -286,22 +287,24 @@ function registerSocketHandlers(io) {
       roomId,
     };
 
+    const convId = conversationIdFromCallRoomId(String(roomId));
     if (targetSocketId) {
       io.to(targetSocketId).emit('call:incoming', incomingPayload);
       io.to(targetSocketId).emit('call:offer', offerPayload);
+      console.log(`[CALL][offer] direct socket=${targetSocketId} roomId=${roomId}`);
     } else {
-      const convId = conversationIdFromCallRoomId(String(roomId));
-      if (convId) {
-        io.to(`conv:${convId}`).except(socket.id).emit('call:incoming', incomingPayload);
-        io.to(`conv:${convId}`).except(socket.id).emit('call:offer', offerPayload);
-        console.log(`[CALL][offer] fallback conv=${convId} (userId socket NOT_FOUND, room broadcast)`);
-      } else {
-        console.warn(`[CALL][offer] no socket and no conv from roomId=${roomId}`);
-      }
+      console.warn(`[CALL][offer] targetSocketId NOT_FOUND to=${target} roomId=${roomId}`);
+    }
+    if (convId) {
+      io.to(`conv:${convId}`).except(socket.id).emit('call:incoming', incomingPayload);
+      io.to(`conv:${convId}`).except(socket.id).emit('call:offer', offerPayload);
+      console.log(`[CALL][offer] broadcast conv=${convId} roomId=${roomId}`);
+    } else if (!targetSocketId) {
+      console.warn(`[CALL][offer] no socket and no conv from roomId=${roomId}`);
     }
   });
 
-  socket.on('call:request_pending_offer', async ({ roomId } = {}) => {
+  socket.on('call:request_pending_offer', async ({ roomId, userId } = {}) => {
     let uid = userBySocketId.get(socket.id);
     if (!uid) {
       await new Promise((r) => setTimeout(r, 120));
@@ -310,6 +313,17 @@ function registerSocketHandlers(io) {
     if (!uid) {
       await new Promise((r) => setTimeout(r, 350));
       uid = userBySocketId.get(socket.id);
+    }
+    if (!uid) {
+      const hint = String(
+        userId || (socket.handshake && socket.handshake.auth && socket.handshake.auth.userId) || '',
+      ).trim();
+      if (hint) {
+        socketByUserId.set(hint, socket.id);
+        userBySocketId.set(socket.id, hint);
+        uid = hint;
+        console.log(`[CALL][request_pending_offer] late bind userId=${hint} socketId=${socket.id}`);
+      }
     }
     const rId = roomId ? String(roomId) : '';
     if (!uid || !rId) {
